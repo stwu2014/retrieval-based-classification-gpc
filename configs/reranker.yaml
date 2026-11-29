@@ -1,0 +1,12 @@
+# Cross-encoder reranker for evaluation.reranking: reorders the embedding model's top-k.
+# Score = P("yes") from Qwen3-Reranker for (instruction, title, category path).
+#   reranking("configs/encoder_full_v1.yaml", "configs/reranker.yaml", k=20, limit=500)
+
+reranker:
+  model: Qwen/Qwen3-Reranker-0.6B     # or Qwen/Qwen3-Reranker-4B / -8B
+  # Asks for the *most specific* category: fine-tuned embedders tend to rank the gold's parent first.
+  instruction: "Given an e-commerce product title, judge whether the Google Product Taxonomy category is the most specific correct category for the product"
+  max_length: 512                     # tokens per pair, prompt included
+  batch_size: 16                      # pairs per forward pass
+  device: auto                        # cuda > mps > cpu
+  dtype: fp32                         # bf16 on a CUDA GPU is faster

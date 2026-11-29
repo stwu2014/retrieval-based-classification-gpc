@@ -1,0 +1,13 @@
+# Qwen3-Reranker-0.6B judging "Title: ...\nDescription: ..." against each candidate category.
+# Pairs that would exceed max_length have the description shortened, never the category.
+# Needs the title_desc retrieval run of the shortlisting encoder first (retrieval(..., text="title_desc")):
+#   reranking("configs/encoder_full_en_masking_v1_title_desc.yaml", "configs/reranker_title_desc.yaml",
+#             text="title_desc", translated=True, alphas=[1.0, 0.3])   # retrieval_based_classification.evaluation
+
+reranker:
+  model: Qwen/Qwen3-Reranker-0.6B     # the fine-tuned rerankers were trained on titles only
+  instruction: "Given an e-commerce product's title and description, judge whether the Google Product Taxonomy category is the most specific correct category for the product"
+  max_length: 512
+  batch_size: 16
+  device: auto
+  dtype: fp32

@@ -1,0 +1,14 @@
+# Fine-tuned reranker: LoRA on Qwen3-Reranker-0.6B, merged (notebooks/trash/finetune_reranker.ipynb,
+# run rerank-lora-en-v1). Trained on data.rerank.build_rerank_data groups with English titles, so evaluate
+# with translated=True (English shortlists from the <table>-en run, English titles to the reranker):
+#   reranking("configs/encoder_full_en_masking_v1.yaml", "configs/reranker_lora_en_v1.yaml", translated=True,
+#             alphas=[1.0, 0.5], limit=1000)   # retrieval_based_classification.evaluation
+
+reranker:
+  model: swu612/rbc-qwen3-reranker-lora-en-v1   # private: needs HF_TOKEN or `hf auth login`
+  # Must match the instruction used in training (same as configs/reranker.yaml).
+  instruction: "Given an e-commerce product title, judge whether the Google Product Taxonomy category is the most specific correct category for the product"
+  max_length: 512                     # tokens per pair, prompt included
+  batch_size: 16                      # pairs per forward pass
+  device: auto                        # cuda > mps > cpu
+  dtype: fp32                         # bf16 on a CUDA GPU is faster

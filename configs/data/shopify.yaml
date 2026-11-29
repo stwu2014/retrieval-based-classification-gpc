@@ -1,0 +1,21 @@
+# https://huggingface.co/datasets/Shopify/product-catalogue
+repo: Shopify/product-catalogue
+splits: [train, test]
+
+# Parquet files inside the repo; {split} is filled in per split.
+file_pattern: "data/{split}-*.parquet"
+# Output CSV name in data/raw/; {split} is filled in per split.
+output_name: "shopify_{split}.csv"
+
+# Everything except `product_image`, which is ~99% of the 9.5 GB download.
+columns:
+  - product_title
+  - product_description
+  - potential_product_categories
+  - ground_truth_brand
+  - ground_truth_is_secondhand
+  - ground_truth_category
+
+# list[str] columns; CSV can't store lists, so these are saved as JSON arrays.
+list_columns:
+  - potential_product_categories

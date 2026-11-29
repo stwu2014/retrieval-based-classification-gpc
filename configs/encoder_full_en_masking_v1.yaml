@@ -1,0 +1,20 @@
+# Fully fine-tuned encoder trained on English titles with the one-sided hierarchy mask
+# (notebooks/trash/finetune_full.ipynb, title_field="title_en", mask_hierarchy="descendants",
+# ancestor_negatives=1), pulled from the private Hub repo. Same settings as
+# configs/encoder.yaml except the model and table. Trained on English titles, so evaluate
+# it with --translated.
+#
+# Needs a token that can read the repo: `uv run hf auth login` (or HF_TOKEN in .env).
+#   retrieval("configs/encoder_full_en_masking_v1.yaml", translated=True)   # retrieval_based_classification.evaluation; builds the index if missing
+
+table: qwen3-embedding-0.6B-1024D-full-llm-en-masking-v1
+
+encoder:
+  model: swu612/rbc-qwen3-emb-full-en-masking-v1
+  pooling: last
+  normalize: true
+  query_prefix: "Instruct: Given an e-commerce product title or shopping search query, retrieve the Google Product Taxonomy category that best describes the product\nQuery:"
+  passage_prefix: ""
+  max_length: 128
+  batch_size: 32
+  device: auto

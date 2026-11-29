@@ -1,0 +1,28 @@
+# Dependencies for notebooks/trash/finetune_lora.ipynb and finetune_full.ipynb (contrastive
+# fine-tuning; the full notebook doesn't need peft) and finetune_reranker.ipynb on a GPU
+# machine such as a RunPod pod. The notebook is self-contained: it does not need the
+# project package installed. Versions match uv.lock.
+#
+#   pip install -r requirements-finetune.txt
+#   python -m ipykernel install --user --name rbc     # then select the "rbc" kernel in Jupyter
+#
+# On Linux x86_64 the PyPI torch wheel includes CUDA; check with
+#   python -c "import torch; print(torch.cuda.is_available())"
+
+# Model + training
+torch==2.15.0
+transformers==5.23.0
+peft==0.22.0                # LoRA adapters
+safetensors==0.8.0          # checkpoint / model files
+huggingface-hub==2.4.0      # model download; optional data download and push_to_hub
+
+# Notebook
+numpy==2.5.5
+pyyaml==6.0.3               # writes the encoder config for the project's index/eval tools
+tqdm==4.70.1
+matplotlib==3.11.2          # training curves
+ipykernel==7.4.0            # register this environment as a Jupyter kernel
+ipywidgets==8.1.9           # progress bars in Jupyter
+
+# Optional: only if use_mlflow=True in the notebook config
+# mlflow==3.18.0

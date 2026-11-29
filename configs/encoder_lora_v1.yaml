@@ -1,0 +1,18 @@
+# LoRA fine-tuned encoder (notebooks/trash/finetune_lora.ipynb, run ft-llm-v1), merged and pulled
+# from the private Hub repo. Same settings as configs/encoder.yaml except the model and table,
+# so the base and fine-tuned indexes sit side by side in artifacts/lancedb/.
+#
+# Needs a token that can read the repo: `uv run hf auth login` (or HF_TOKEN in .env).
+#   retrieval("configs/encoder_lora_v1.yaml")   # retrieval_based_classification.evaluation; builds the index if missing
+
+table: qwen3-embedding-0.6B-1024D-ft-llm-v1
+
+encoder:
+  model: swu612/rbc-qwen3-emb-lora-v1
+  pooling: last
+  normalize: true
+  query_prefix: "Instruct: Given an e-commerce product title or shopping search query, retrieve the Google Product Taxonomy category that best describes the product\nQuery:"
+  passage_prefix: ""
+  max_length: 128
+  batch_size: 32
+  device: auto

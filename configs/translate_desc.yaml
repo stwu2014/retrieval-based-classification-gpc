@@ -1,0 +1,23 @@
+# Translate product titles together with their (cleaned, capped) Shopify descriptions into
+# English (OpenAI Responses API). Used by notebooks/llm_translate_desc.ipynb; same client
+# settings as the title job (configs/translate.yaml). Output goes next to the title
+# translations: data/processed/translations/titles_desc_en.{jsonl,csv}.
+
+model: gpt-6.1-sol
+reasoning_effort: low
+
+# Caps reasoning + visible output together, per call. Output is about as long as the input text.
+max_output_tokens: 32000
+
+# Dynamic batches: a call holds up to max_rows_per_request products OR max_chars_per_request
+# characters of title + description, whichever comes first. Descriptions are cut to the
+# notebook's DESC_CHARS (500) first, so a call is ~20 products; failed calls are split and resent.
+max_rows_per_request: 25
+max_chars_per_request: 12000
+min_rows_per_request: 1
+max_attempts: 3
+concurrency: 64
+
+datasets: [shopify_train, shopify_test]
+prompt_cache_key: null
+store: true

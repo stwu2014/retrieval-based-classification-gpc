@@ -1,0 +1,15 @@
+# Base Qwen3-Embedding-0.6B with title + description queries ("Title: ...\nDescription: ...",
+# see data/product_text.py). Same category vectors as configs/encoder.yaml, but the query instruction
+# differs, which changes the encoder fingerprint, so it needs its own table:
+#   retrieval("configs/encoder_title_desc.yaml", translated=True, text="title_desc")   # retrieval_based_classification.evaluation; builds the index if missing
+table: qwen3-embedding-0.6B-1024D-default-title-desc
+
+encoder:
+  model: Qwen/Qwen3-Embedding-0.6B
+  pooling: last
+  normalize: true
+  query_prefix: "Instruct: Given an e-commerce product's title and description, retrieve the Google Product Taxonomy category that best describes the product\nQuery:"
+  passage_prefix: ""
+  max_length: 256        # title + a 500-char description is ~150-200 tokens (titles alone fit in 128)
+  batch_size: 32
+  device: auto

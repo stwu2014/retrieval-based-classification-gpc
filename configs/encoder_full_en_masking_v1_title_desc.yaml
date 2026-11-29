@@ -1,0 +1,15 @@
+# The masked full fine-tune (configs/encoder_full_en_masking_v1.yaml) queried with title +
+# description. It was trained on titles only, so this tests whether descriptions help without
+# retraining. Own table (different query instruction = different fingerprint):
+#   retrieval("configs/encoder_full_en_masking_v1_title_desc.yaml", translated=True, text="title_desc")   # retrieval_based_classification.evaluation; builds the index if missing
+table: qwen3-embedding-0.6B-1024D-full-llm-en-masking-v1-title-desc
+
+encoder:
+  model: swu612/rbc-qwen3-emb-full-en-masking-v1
+  pooling: last
+  normalize: true
+  query_prefix: "Instruct: Given an e-commerce product's title and description, retrieve the Google Product Taxonomy category that best describes the product\nQuery:"
+  passage_prefix: ""
+  max_length: 256
+  batch_size: 32
+  device: auto

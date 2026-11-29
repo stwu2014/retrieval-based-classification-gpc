@@ -1,0 +1,30 @@
+# Translate product titles into English (OpenAI Responses API). Used by
+# notebooks/llm_translate.ipynb (the job's code lives there). Same client settings as the negatives job.
+
+model: gpt-6.1-sol
+# gpt-6.1-sol accepts low, medium, high, xhigh, max; low is the least it allows.
+reasoning_effort: low
+# Caps reasoning + visible output together, per call.
+max_output_tokens: 32000
+
+# Dynamic batches: a call holds up to max_rows_per_request titles OR max_chars_per_request
+# characters of titles, whichever comes first (long titles -> smaller calls). A call that
+# fails in a way a smaller one could fix (cut off at max_output_tokens, bad JSON, refusal)
+# is split in half and re-sent in the same run, down to min_rows_per_request.
+max_rows_per_request: 100
+max_chars_per_request: 8000
+min_rows_per_request: 1
+# Rows a good call left out or got wrong are re-sent up to this many times per run.
+max_attempts: 3
+
+# Calls in flight at once.
+concurrency: 8
+
+# Titles from these sets, de-duplicated: each distinct title is translated once.
+datasets: [shopify_train, shopify_test]
+
+# Optional. On GPT-5.6+ OpenAI routes caches automatically; a key only splits accounting.
+prompt_cache_key: null
+
+# Keep responses on OpenAI's side so calls appear in the platform's Logs page.
+store: true

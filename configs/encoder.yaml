@@ -1,0 +1,21 @@
+# Embedding model for the taxonomy index and title queries (index.EmbeddingIndex,
+# evaluation.retrieval). See encoders/base.py:EncoderConfig for all fields.
+#
+# Qwen3-Embedding is asymmetric: queries (product titles) get an instruction, documents
+# (taxonomy categories) get none.
+
+# LanceDB table for this encoder. Give each model its own name (e.g. a fine-tuned one
+# "qwen3-embedding-0.6B-1024D-ft-v1"). The table records the encoder settings it was
+# built with, and search refuses a mismatch, so after changing any setting below either
+# rebuild with --overwrite or pick a new name. "1024D" is checked against the model.
+table: qwen3-embedding-0.6B-1024D-default
+
+encoder:
+  model: Qwen/Qwen3-Embedding-0.6B
+  pooling: last          # decoder model: the last real token summarizes the sequence
+  normalize: true
+  query_prefix: "Instruct: Given an e-commerce product title or shopping search query, retrieve the Google Product Taxonomy category that best describes the product\nQuery:"
+  passage_prefix: ""
+  max_length: 128        # longest category path is well under this
+  batch_size: 32
+  device: auto

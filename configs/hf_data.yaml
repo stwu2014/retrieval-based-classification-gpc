@@ -1,0 +1,53 @@
+# Private Hugging Face dataset repo for the files that can't be re-downloaded: the
+# LLM-generated outputs (paid to create) plus the taxonomy they refer to. Used by
+# data.hf_data.upload_files() (from the Mac) and data.hf_data.download_files() / evaluation.prepare_data()
+# (e.g. on a RunPod pod).
+#
+# Auth: HF_TOKEN from the environment, else the token saved by
+# `uv run hf auth login`. Uploading needs a write token; downloading a read token.
+
+# "<your-hf-username>/<repo-name>"; can also be given with repo_id=.
+repo_id: swu612/retrieval-based-classification
+
+# Created private if it doesn't exist. Uploads refuse to go to a public repo while true.
+private: true
+
+# name: [local path relative to the project root, path inside the repo]
+# Select a subset with --file <name> (repeatable).
+files:
+  train_negatives: [data/processed/negatives/train_negatives.jsonl, negatives/train_negatives.jsonl]
+  test_negatives: [data/processed/negatives/test_negatives.jsonl, negatives/test_negatives.jsonl]
+  taxonomy: [data/raw/google_product_taxonomy.txt, taxonomy/google_product_taxonomy.txt]
+  # Hard negatives with English titles (notebooks/llm_translate.ipynb section 5; built from the files above
+  # and translations.jsonl, so cheap to rebuild, but the pod needs them).
+  train_negatives_en: [data/processed/negatives/train_negatives_en.jsonl, negatives/train_negatives_en.jsonl]
+  test_negatives_en: [data/processed/negatives/test_negatives_en.jsonl, negatives/test_negatives_en.jsonl]
+  # The LLM translations themselves (paid to create).
+  translations: [data/processed/translations/titles_en.jsonl, translations/titles_en.jsonl]
+  # Reranker fine-tuning groups (notebooks/rerank_data.ipynb / data.rerank.build_rerank_data).
+  rerank_train: [data/processed/rerank/train_groups.jsonl, rerank/train_groups.jsonl]
+  rerank_val: [data/processed/rerank/val_groups.jsonl, rerank/val_groups.jsonl]
+  rerank_summary: [data/processed/rerank/summary.json, rerank/summary.json]
+  # Shopify rows with GPC labels (data.shopify.label_shopify): evaluation reads these, and row_ids are
+  # CSV positions, so a pod evaluates exactly the same rows as a local run.
+  shopify_test_gpc: [data/processed/shopify_test_gpc.csv, shopify/shopify_test_gpc.csv]
+  shopify_train_gpc: [data/processed/shopify_train_gpc.csv, shopify/shopify_train_gpc.csv]
+
+# The fine-tuning pod needs only: --file train_negatives --file taxonomy
+# (English-title runs: --file train_negatives_en --file taxonomy)
+# The reranker notebook needs: --file rerank_train --file rerank_val
+
+# Tagged files: templates for the title + description notebooks (llm_negatives_desc,
+# llm_translate_desc), filled in with their OUTPUT_TAG ("desc" by default; another tag keeps a
+# separate set). Upload / download a tag's files with upload_files(tag="desc") /
+# download_files(["negatives_en_train"], tag="desc"); names are roles, shown as role[tag].
+# The raw logs hold every paid response (backup only; nothing reads them).
+tagged:
+  negatives_train: ["data/processed/negatives/train_negatives_{tag}.jsonl", "negatives/train_negatives_{tag}.jsonl"]
+  negatives_test: ["data/processed/negatives/test_negatives_{tag}.jsonl", "negatives/test_negatives_{tag}.jsonl"]
+  negatives_en_train: ["data/processed/negatives/train_negatives_{tag}_en.jsonl", "negatives/train_negatives_{tag}_en.jsonl"]
+  negatives_en_test: ["data/processed/negatives/test_negatives_{tag}_en.jsonl", "negatives/test_negatives_{tag}_en.jsonl"]
+  translations: ["data/processed/translations/titles_{tag}_en.jsonl", "translations/titles_{tag}_en.jsonl"]
+  raw_negatives_train: ["data/processed/negatives/train_raw_{tag}.jsonl", "raw/train_raw_{tag}.jsonl"]
+  raw_negatives_test: ["data/processed/negatives/test_raw_{tag}.jsonl", "raw/test_raw_{tag}.jsonl"]
+  raw_translations: ["data/processed/translations/titles_{tag}_raw.jsonl", "raw/titles_{tag}_raw.jsonl"]
