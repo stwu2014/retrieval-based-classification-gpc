@@ -10,8 +10,9 @@ from. Which files, and where they go in the repo, is set in ``configs/hf_data.ya
 - ``download``: fetches selected files to their local paths. Existing files are kept
   unless ``overwrite``.
 
-Auth: ``HF_TOKEN`` from the environment or ``.env``; otherwise huggingface_hub falls
-back to the token saved by ``hf auth login``.
+Auth: ``HF_TOKEN`` from the environment (the project's ``.env`` is loaded into it when the
+package is imported, see ``env``); otherwise huggingface_hub falls back to the token saved by
+``hf auth login``.
 """
 
 from __future__ import annotations
