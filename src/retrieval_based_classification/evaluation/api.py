@@ -40,6 +40,7 @@ from .metrics import (
     load_translation_table,
     run_table,
 )
+from .routing import ORACLE_SUFFIX, ROUTINGS, oracle_search
 
 EMBED_DIMS = {"0.6B": 1024, "4B": 2560, "8B": 4096}
 HF_DATA_REPO = "swu612/retrieval-based-classification"
@@ -307,16 +308,27 @@ def _desc_translations(translated: bool, text: str, p: Paths):
 
 def retrieval(index, dataset: str = "shopify_test", translated: bool = True, text: str = "title",
               desc_chars: int = DEFAULT_DESC_CHARS, limit: int | None = None, seed: int = 0,
-              ks=DEFAULT_KS, root: str | Path | None = None, build_index: bool = True) -> RetrievalResult:
+              ks=DEFAULT_KS, root: str | Path | None = None, build_index: bool = True,
+              routing: str | None = None) -> RetrievalResult:
     """Title (or title + description) -> category retrieval, scored with ``evaluation.metrics.evaluate``.
-    Builds the embedder's index first if it's missing (``build_index``)."""
+    Builds the embedder's index first if it's missing (``build_index``).
+
+    ``routing="oracle"``: each title's gold top-level (L1) branch is ranked first (``evaluation.routing``),
+    the upper bound of a two-stage lookup; results go to ``<table>[-en][-desc]-route-oracle-L1``."""
+    if routing is not None and routing not in ROUTINGS:
+        raise ValueError(f"routing must be None or one of {ROUTINGS}, got {routing!r}")
     p = _paths(root)
     cfg, encoder, db = _index(index, p)
     if build_index:
         ensure_index(index, p)
+    route = {}
+    if routing == "oracle":
+        route = {"search": oracle_search(cfg, db, encoder),
+                 "extra": {"routing": {"method": "oracle", "level": 1, "index_table": cfg.table}}}
     m = evaluate(dataset, cfg, ks, p.taxonomy, db, p.processed, p.eval_dir, limit, seed, encoder=encoder,
                  translations=_translations(translated, p), desc_translations=_desc_translations(translated, text, p),
-                 table_suffix=sample_suffix(limit, seed), text=text, desc_chars=desc_chars)
+                 table_suffix=(ORACLE_SUFFIX if routing == "oracle" else "") + sample_suffix(limit, seed), text=text,
+                 desc_chars=desc_chars, **route)
     _free_gpu()
     return RetrievalResult(m)
 

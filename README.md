@@ -30,7 +30,8 @@ Shopify ──► download-shopify ──► map-shopify-gpc ──► negatives
 
 There is no command-line tool any more: everything is a Python call or a notebook. The retired
 `rbc` CLI is in `src/trash/cli.py`; its commands map onto the calls shown in each section below.
-Secrets come from environment variables only: `HF_TOKEN`, `OPENAI_API_KEY` (no `.env` file).
+Secrets (`HF_TOKEN`, `OPENAI_API_KEY`) come from environment variables; a git-ignored `.env` in the
+project root is loaded into the environment when the package is imported (variables already set win).
 
 ## Setup
 
@@ -313,10 +314,15 @@ compare_runs(["qwen3-embedding-0.6B-1024D-default", "qwen3-embedding-0.6B-1024D-
 
 Shopify test is not for choosing checkpoints or settings; the notebook's validation split is.
 
-**Retired experiments** (code, tests and their CLI commands moved to `src/trash/`; the
-commands' source is in `src/trash/cli_experiments.py`): parent-category prediction
-(`eval-parents`), routing the leaf search through the gold or a predicted top-level category
-(`eval-route`, oracle and router modes), L1 routers (`eval-router`: leaf / kNN / probe) and the
+**Oracle L1 routing** is back in the package: `retrieval(emb, routing="oracle")` (or `ORACLE_L1 = True`
+in `eval_thin.ipynb`) ranks each title's gold top-level branch first, the upper bound of a two-stage
+lookup; results go to `<table>[-en][-desc]-route-oracle-L1`, the same folders as the old `eval-route`
+runs (and the same top-20 lists, checked on 1,000 rows).
+
+**Retired experiments** (code, tests and their CLI commands moved to `src/trash/`, kept in git for
+reference but not importable as is; the commands' source is in `src/trash/cli_experiments.py`):
+parent-category prediction (`eval-parents`), routing the leaf search through a predicted top-level
+category (`eval-route`, router mode; the oracle mode is ported, above), L1 routers (`eval-router`: leaf / kNN / probe) and the
 two-stage LanceDB index (`index-router`, `eval-route --routing two-stage`). None raised recall:
 with the masked full model the kNN router gets the top-level category right for 76.7% of test
 titles (91.2% in its top 3), but it picks the gold branch first for only 2.8% of the titles the
@@ -600,9 +606,9 @@ src/retrieval_based_classification/
                              (vectors.py), one table per embedder (embedding_index.py)
   data/                      Shopify download + GPC labels (shopify/), product text (product_text.py),
                              reranker training groups (rerank.py), HF dataset upload / download (hf_data.py)
-  evaluation/                metrics engine (metrics.py) and the notebook API (api.py)
+  evaluation/                metrics engine (metrics.py), the notebook API (api.py), oracle L1 routing (routing.py)
   training/                  fine-tuning package (runtime, models, tasks, loop, checkpoints, export)
-src/trash/                   retired code: the rbc CLI, env.py, L1 routing / two-stage / parent prediction,
+src/trash/                   retired code (tracked, not importable): the rbc CLI, L1 routers / two-stage / parent prediction,
                              and the modules now living in notebooks (negatives, translate, misses, label_audit)
 tests/
 ```

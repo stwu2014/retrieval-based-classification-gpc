@@ -207,7 +207,7 @@ def build_eval() -> list[tuple[str, str]]:
         cells.append(("code", textwrap.dedent(x).strip("\n")))
 
     md('''
-    # Evaluation on Shopify test (thin notebook, RunPod)
+    # Evaluation on Shopify test (thin notebook, RunPod or local)
 
     Embedders and rerankers from the Hugging Face Hub (downloaded once into `HF_HOME` on the volume),
     scored with the project's evaluation (`retrieval_based_classification.evaluation`): metrics and
@@ -218,31 +218,49 @@ def build_eval() -> list[tuple[str, str]]:
     **Pod:** a GPU pod with the network volume at `/workspace`; env vars `HF_TOKEN` =
     `{{ RUNPOD_SECRET_HF_TOKEN }}` and `HF_HOME` = `/workspace/.cache/huggingface`. **Project** at
     `/workspace/retrieval-based-classification`. Edit section 2 only.
-    ''')
-    md("## 0. Install\nThe project package from the volume (no dependencies), plus the pinned libraries it needs.")
-    code(f'''
-    import subprocess, sys
 
-    PROJECT = "/workspace/retrieval-based-classification"
-    PINS = {json.dumps(PINS)}
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *[f"{{p}}=={{v}}" for p, v in PINS.items()]])
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--no-deps", "-e", PROJECT])
-    print("installed; if this was the first install in this kernel, restart it and run from section 1")
+    **Local:** the same notebook from the project's checkout (`uv run jupyter lab`): sections 0 and 1 see
+    there's no `/workspace` and skip the pod install and checks; models go to your usual Hugging Face cache
+    and everything else to this checkout. Encoding is slower on a laptop: try `LIMIT = 1000` first.
     ''')
-    md("## 1. Setup\nChecks the pod (CUDA + bf16 GPU, the volume, `HF_TOKEN`) and puts the Hugging Face cache on the volume, so models download once.")
+    md("## 0. Install (RunPod only)\nOn a pod: the project package from the volume (no dependencies), plus the pinned libraries it needs. Locally it does nothing: `uv sync` already installed everything.")
+    code(f'''
+    import os, subprocess, sys
+
+    ON_POD = os.path.isdir("/workspace")   # RunPod: the network volume; otherwise a local checkout
+    if ON_POD:
+        PROJECT = "/workspace/retrieval-based-classification"
+        PINS = {json.dumps(PINS)}
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *[f"{{p}}=={{v}}" for p, v in PINS.items()]])
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--no-deps", "-e", PROJECT])
+        print("installed; if this was the first install in this kernel, restart it and run from section 1")
+    else:
+        print(f"local ({{sys.executable}}): nothing to install; `uv sync` has the project and its dependencies")
+    ''')
+    md("## 1. Setup\nOn a pod: checks the GPU (CUDA + bf16), the volume and `HF_TOKEN`, and puts the Hugging Face cache on the volume, so models download once. Locally: seeds and shows the device.")
     code('''
     import os
-    os.environ.setdefault("HF_HOME", "/workspace/.cache/huggingface")  # before anything imports transformers
+    ON_POD = os.path.isdir("/workspace")   # again: a kernel restart after section 0 forgets it
 
-    from retrieval_based_classification.evaluation import setup
+    if ON_POD:
+        os.environ.setdefault("HF_HOME", "/workspace/.cache/huggingface")  # before anything imports transformers
+        from retrieval_based_classification.evaluation import setup
 
-    rt = setup(volume="/workspace", seed=0)
+        rt = setup(volume="/workspace", seed=0)
+    else:
+        import torch
+
+        from retrieval_based_classification.training.runtime import seed_everything
+
+        seed_everything(0)
+        device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+        print(f"local: device {device}, Hugging Face cache {os.environ.get('HF_HOME', '~/.cache/huggingface')}")
     ''')
     md("## 2. Settings\nThe only cell to edit. Embedders: Hub id or folder + size + a table tag (or a config yaml path). Rerankers: Hub ids, folders or yaml paths.")
     code('''
     from retrieval_based_classification.evaluation import embedder
 
-    ROOT = "/workspace/retrieval-based-classification"
+    ROOT = "/workspace/retrieval-based-classification" if ON_POD else None   # None: this checkout
     HF_DATA_REPO = "swu612/retrieval-based-classification"   # labelled test rows, translations, taxonomy
     DATASET = "shopify_test"
     TRANSLATED = True          # embed / rerank the English text
@@ -250,6 +268,8 @@ def build_eval() -> list[tuple[str, str]]:
                                # trained with USE_DESCRIPTION = True below
     TEXT = "title_desc" if USE_DESCRIPTION else "title"
     LIMIT = None               # e.g. 1000: a seeded sample (the same rows as the CLI's --limit 1000)
+    ORACLE_L1 = False          # True: also section 4b, each embedder with its gold top-level branch ranked
+                               # first (the upper bound of a two-stage lookup; uses the labels)
 
     EMBEDDERS = {              # name -> embedder; each has its own LanceDB table
         "base-0.6B": embedder("Qwen/Qwen3-Embedding-0.6B", size="0.6B", tag="default", text=TEXT),
@@ -280,7 +300,21 @@ def build_eval() -> list[tuple[str, str]]:
     for name, emb in EMBEDDERS.items():
         RETRIEVAL[name] = retrieval(emb, DATASET, translated=TRANSLATED, text=TEXT, limit=LIMIT, root=ROOT)
         print(f"\\n=== {name}\\n" + RETRIEVAL[name].summary())
-    compare_runs([r.table for r in RETRIEVAL.values()], DATASET, root=ROOT)
+    if len(RETRIEVAL) > 1:   # side by side needs two runs or more
+        display(compare_runs([r.table for r in RETRIEVAL.values()], DATASET, root=ROOT))
+    ''')
+    md("## 4b. Oracle L1 routing (optional, `ORACLE_L1 = True`)\nThe same embedders with each title's **gold** top-level (L1) branch ranked first: the most a perfect L1 router could add over flat search. It uses the test labels, so it's an upper bound, not a usable model. Results go to `<table>[-en][-desc]-route-oracle-L1`, next to the flat runs.")
+    code('''
+    ORACLE = {}
+    if ORACLE_L1:
+        for name, emb in EMBEDDERS.items():
+            ORACLE[name] = retrieval(emb, DATASET, translated=TRANSLATED, text=TEXT, limit=LIMIT, root=ROOT,
+                                     routing="oracle")
+            print(f"\\n=== {name} (oracle L1)\\n" + ORACLE[name].summary())
+        display(compare_runs([r.table for r in RETRIEVAL.values()] + [r.table for r in ORACLE.values()],
+                             DATASET, root=ROOT))
+    else:
+        print("ORACLE_L1 = False: skipped")
     ''')
     md("## 5. Reranking\nEach reranker reorders the shortlisting embedder's top K (from its retrieval run above); one reranker pass gives every alpha. Then a finer alpha sweep without the model.")
     code('''
@@ -299,8 +333,9 @@ def build_eval() -> list[tuple[str, str]]:
     ''')
     md("## 6. Everything side by side\nOn the rows all runs share. Results stay in `artifacts/eval/` on the volume; to take them home: `tar czf eval.tgz -C /workspace/retrieval-based-classification artifacts/eval`.")
     code('''
-    tables = [r.table for r in RETRIEVAL.values()] + [m["table"] for rr in RERANK.values() for m in rr.results]
-    compare_runs(tables, DATASET, root=ROOT)
+    tables = ([r.table for r in RETRIEVAL.values()] + [r.table for r in ORACLE.values()]
+              + [m["table"] for rr in RERANK.values() for m in rr.results])
+    display(compare_runs(tables, DATASET, root=ROOT)) if len(tables) > 1 else print("one run only: nothing to compare")
     ''')
     return cells
 
