@@ -1,0 +1,21 @@
+# Map Shopify categories that were cut back to a broad GPC ancestor onto the best-matching
+# GPC category (OpenAI Responses API). Used by notebooks/llm_relabel_gpc.ipynb.
+# One row per distinct Shopify category (~1,140), not per product; the whole condensed
+# taxonomy tree (~46k tokens) is the cached prefix of every call.
+
+# gpt-6.1-sol: $2/$10 per 1M input/output tokens; cached input billed at 0.05x.
+model: gpt-6.1-sol
+# Matching renamed / moved categories across the whole tree needs some reasoning; medium
+# is gpt-6.1-sol's default. Use low to cut cost.
+reasoning_effort: medium
+# Caps reasoning + visible output together, per call.
+max_output_tokens: 64000
+
+# Shopify categories per call (~29 calls for ~1,140). Halved for each retry round.
+rows_per_request: 40
+max_attempts: 3
+concurrency: 8
+
+prompt_cache_key: null
+# Keep responses on OpenAI's side so calls appear in the platform's Logs page.
+store: true

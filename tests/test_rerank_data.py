@@ -128,3 +128,15 @@ def test_build_rerank_data_end_to_end(tmp_path, tax):
         bad.write_text(json.dumps({"title": "x", "label_id": 3}) + "\n")
         build_rerank_data([index], bad, out, GroupSpec(), tax, db, processed, cache_dir=tmp_path / "emb",
                           encoders={index.table: FakeEncoder(cfg)})
+
+
+def test_group_carries_descriptions(tax):
+    t = Tax(tax)
+    spec = GroupSpec(n_retriever=2, n_ancestor=2, n_llm=3, n_easy=1)
+    mined = {"ft": [5, 11, 2]}
+    plain = build_group(row(), mined, t, spec, random.Random(0))
+    assert "description" not in plain and "description_en" not in plain   # title-only data: unchanged
+    with_desc = build_group({**row(), "description": "Ein weiches Bett", "description_en": "A soft bed"},
+                            mined, t, spec, random.Random(0))
+    assert (with_desc["description"], with_desc["description_en"]) == ("Ein weiches Bett", "A soft bed")
+    assert with_desc["negatives"] == plain["negatives"]

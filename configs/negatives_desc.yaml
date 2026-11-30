@@ -23,7 +23,7 @@ rows_per_request: 50
 per_type: 3
 
 # Calls in flight at once. Raise it until you approach your rate limits.
-concurrency: 8
+concurrency: 64
 
 # Optional. On GPT-5.6+ OpenAI routes caches automatically; a key only splits accounting.
 prompt_cache_key: null

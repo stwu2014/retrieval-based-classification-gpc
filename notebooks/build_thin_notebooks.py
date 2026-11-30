@@ -72,7 +72,12 @@ def build(kind: str) -> list[tuple[str, str]]:
     md("## 2. Run settings\nThe only cell to edit. Give every run its own `run_name`; changing settings of an existing run is refused on resume (except epochs, eval/save/log cadence, `push_to_hub`).")
     if rr:
         code('''
-        from retrieval_based_classification.training import LoopConfig, ModelConfig, RerankTaskConfig, RunConfig
+        from retrieval_based_classification.training import (LoopConfig, ModelConfig, RerankTaskConfig, RunConfig,
+                                                             description_settings)
+
+        USE_DESCRIPTION = False              # True: English title + description (groups from rerank_data.ipynb
+                                             # with USE_DESCRIPTION = True); give the run its own run_name
+        MODEL_TEXT, TASK_TEXT = description_settings(USE_DESCRIPTION, "reranker")
 
         cfg = RunConfig(
             run_name="rerank-0.6b-lora-en-v2",
@@ -81,9 +86,10 @@ def build(kind: str) -> list[tuple[str, str]]:
                 size="0.6B",                 # "0.6B" | "4B" | "8B"
                 method="lora",               # "lora" | "full" (full 4B needs an 80 GB GPU; full 8B doesn't fit)
                 # lora_r=16, lora_alpha=32, lora_dropout=0.05, freeze_embeddings=False,
-                # instruction=INSTRUCTION_TITLE_DESC (with text="title_desc" below)
+                **MODEL_TEXT,                # the instruction for USE_DESCRIPTION
             ),
             task=RerankTaskConfig(
+                **TASK_TEXT,                 # text, description_field and the groups files for USE_DESCRIPTION
                 hf_data_repo="swu612/retrieval-based-classification",  # downloads the groups if missing
                 group_size=16,
                 groups_per_batch=4,          # x group_size pairs per forward pass; lower for 4B / 8B
@@ -101,7 +107,12 @@ def build(kind: str) -> list[tuple[str, str]]:
         ''')
     else:
         code('''
-        from retrieval_based_classification.training import EmbedTaskConfig, LoopConfig, ModelConfig, RunConfig
+        from retrieval_based_classification.training import (EmbedTaskConfig, LoopConfig, ModelConfig, RunConfig,
+                                                             description_settings)
+
+        USE_DESCRIPTION = False              # True: English title + description (train_negatives_desc_en.jsonl);
+                                             # give the run its own run_name
+        MODEL_TEXT, TASK_TEXT = description_settings(USE_DESCRIPTION, "embedding")
 
         cfg = RunConfig(
             run_name="emb-0.6b-full-en-v2",
@@ -110,16 +121,15 @@ def build(kind: str) -> list[tuple[str, str]]:
                 size="0.6B",                 # "0.6B" | "4B" | "8B"
                 method="full",               # "lora" | "full" (full 4B needs an 80 GB GPU; full 8B doesn't fit)
                 lora_dropout=0.0,            # the embedder notebooks used 0.0
-                # query_prefix=QWEN3_QUERY_PREFIX_TITLE_DESC (with text="title_desc" below)
+                **MODEL_TEXT,                # the query instruction for USE_DESCRIPTION
             ),
             task=EmbedTaskConfig(
+                **TASK_TEXT,                 # text, description_field and the negatives file for USE_DESCRIPTION
                 hf_data_repo="swu612/retrieval-based-classification",  # downloads negatives + taxonomy if missing
                 batch_size=64,
                 temperature=0.05,
                 mask_hierarchy="descendants",
                 ancestor_negatives=1,
-                # Title + description variant: negatives_file="data/processed/negatives/train_negatives_desc_en.jsonl",
-                # text="title_desc", description_field="description_en" (+ query_prefix=QWEN3_QUERY_PREFIX_TITLE_DESC above)
             ),
             loop=LoopConfig(epochs=2, eval_every=200, save_every=400, log_every=10, select_metric="mrr@10"),
             lr=None,                         # None: 1e-4 LoRA / 2e-5 full
@@ -235,8 +245,10 @@ def build_eval() -> list[tuple[str, str]]:
     ROOT = "/workspace/retrieval-based-classification"
     HF_DATA_REPO = "swu612/retrieval-based-classification"   # labelled test rows, translations, taxonomy
     DATASET = "shopify_test"
-    TRANSLATED = True          # embed / rerank the English titles
-    TEXT = "title"             # "title" | "title_desc" (title + description; own tables and instructions)
+    TRANSLATED = True          # embed / rerank the English text
+    USE_DESCRIPTION = False    # True: title + description (English, own tables and instructions); list models
+                               # trained with USE_DESCRIPTION = True below
+    TEXT = "title_desc" if USE_DESCRIPTION else "title"
     LIMIT = None               # e.g. 1000: a seeded sample (the same rows as the CLI's --limit 1000)
 
     EMBEDDERS = {              # name -> embedder; each has its own LanceDB table
@@ -340,8 +352,10 @@ def build_rerank_data() -> list[tuple[str, str]]:
         "configs/encoder_full_en_masking_v1.yaml",   # the fine-tuned embedder whose shortlists get reranked
         "configs/encoder.yaml",                      # the base model: hard negatives it didn't memorise
     ]
-    NEGATIVES = P.processed / "negatives" / "train_negatives_en.jsonl"   # contrastive dataset, English titles
-    OUT_DIR = P.processed / "rerank"
+    USE_DESCRIPTION = False                     # True: groups carry the English descriptions, for a title + description
+                                                # reranker (train_reranker_thin with USE_DESCRIPTION = True)
+    NEGATIVES = P.processed / "negatives" / ("train_negatives_desc_en.jsonl" if USE_DESCRIPTION else "train_negatives_en.jsonl")
+    OUT_DIR = P.processed / ("rerank_desc" if USE_DESCRIPTION else "rerank")
     SPEC = GroupSpec(
         n_retriever=9,          # negatives from the miners' top `depth` (interleaved rank by rank)
         n_ancestor=2,           # the gold's parent, grandparent (exact labels only)
@@ -365,7 +379,10 @@ def build_rerank_data() -> list[tuple[str, str]]:
 
     prepare_data(P, hf_data_repo=HF_DATA_REPO, translations=False)
     if not NEGATIVES.exists():
-        download_files(["train_negatives_en"], repo_id=HF_DATA_REPO, root=P.root)
+        if USE_DESCRIPTION:
+            download_files(["negatives_en_train"], repo_id=HF_DATA_REPO, root=P.root, tag="desc")
+        else:
+            download_files(["train_negatives_en"], repo_id=HF_DATA_REPO, root=P.root)
     ''')
     md("## 3. Miner indexes\nEach miner needs its LanceDB taxonomy table; built here if missing (embeds 5,595 categories).")
     code('''
@@ -395,7 +412,9 @@ def build_rerank_data() -> list[tuple[str, str]]:
     from retrieval_based_classification.data.hf_data import upload_files
 
     if UPLOAD:
-        upload_files(["rerank_train", "rerank_val", "rerank_summary"], repo_id=HF_DATA_REPO, root=P.root)
+        prefix = "rerank_desc" if USE_DESCRIPTION else "rerank"
+        names = [f"{prefix}_train", f"{prefix}_val", f"{prefix}_summary"]
+        upload_files(names, repo_id=HF_DATA_REPO, root=P.root)
     ''')
     return cells
 

@@ -36,6 +36,7 @@ from .report import plot_history, summary_table
 from .run import MAY_CHANGE, Run, RunConfig
 from .runtime import Runtime, autocast, hf_token, seed_everything, setup
 from .tasks import EmbedTask, EmbedTaskConfig, RerankTask, RerankTaskConfig
+from .text import description_settings, text_mode
 
 __all__ = [
     "MAY_CHANGE",
@@ -58,6 +59,8 @@ __all__ = [
     "TrainState",
     "TrainableEmbedder",
     "TrainableReranker",
+    "description_settings",
+    "text_mode",
     "VolumeStorage",
     "autocast",
     "build_model",

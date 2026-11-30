@@ -28,6 +28,10 @@ files:
   rerank_train: [data/processed/rerank/train_groups.jsonl, rerank/train_groups.jsonl]
   rerank_val: [data/processed/rerank/val_groups.jsonl, rerank/val_groups.jsonl]
   rerank_summary: [data/processed/rerank/summary.json, rerank/summary.json]
+  # The same, built from the title + description contrastive data (rerank_data.ipynb, USE_DESCRIPTION = True).
+  rerank_desc_train: [data/processed/rerank_desc/train_groups.jsonl, rerank_desc/train_groups.jsonl]
+  rerank_desc_val: [data/processed/rerank_desc/val_groups.jsonl, rerank_desc/val_groups.jsonl]
+  rerank_desc_summary: [data/processed/rerank_desc/summary.json, rerank_desc/summary.json]
   # Shopify rows with GPC labels (data.shopify.label_shopify): evaluation reads these, and row_ids are
   # CSV positions, so a pod evaluates exactly the same rows as a local run.
   shopify_test_gpc: [data/processed/shopify_test_gpc.csv, shopify/shopify_test_gpc.csv]

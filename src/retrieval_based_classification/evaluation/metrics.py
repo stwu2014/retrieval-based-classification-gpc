@@ -220,6 +220,7 @@ def evaluate(
     seed: int = 0,
     encoder=None,
     translations: dict[str, tuple[str, str]] | None = None,
+    desc_translations: dict[tuple[str, str], tuple[str, str, str]] | None = None,
     search: Callable[[list[str], int, list[int], list[int]], list[list[dict]]] | None = None,
     table_suffix: str = "",
     extra: dict | None = None,
@@ -242,6 +243,11 @@ def evaluate(
     original. Results then go to ``<table>-en`` (so the original run isn't overwritten),
     with a ``by_language`` breakdown.
 
+    ``desc_translations`` (``load_desc_translation_table``), with ``text="title_desc"``: the
+    English title *and* description from the title + description translation job, the text the
+    title + description models are trained on. Rows not in that table (e.g. the dropped CJK
+    products) fall back to ``translations`` for the title and keep their original description.
+
     Returns the metrics dict (also written to ``out_dir/<table>/<dataset>/metrics.json``
     with the per-row ``predictions.jsonl``, unless ``out_dir`` is None). ``limit`` scores
     a seeded sample (quick checks). ``encoder`` can be passed in (tests, or reusing a
@@ -257,10 +263,9 @@ def evaluate(
         raise ValueError(f"{unknown.height} gold IDs not in {taxonomy}, e.g. {unknown['gpc_id'][0]}")
 
     titles = df["title"].to_list()
-    langs = [translations[t][0] if translations and t in translations else None for t in titles]
-    title_q = [translations[t][1] if translations and t in translations else t for t in titles]
     descs = df["description"].to_list() if text == "title_desc" else [None] * len(titles)
-    queries = [product_text(t, d, text, desc_chars) for t, d in zip(title_q, descs)]
+    langs, title_q, desc_q, desc_source = query_texts(titles, descs, text, translations, desc_translations)
+    queries = [product_text(t, d, text, desc_chars) for t, d in zip(title_q, desc_q)]
     if search is None:
         hits = search_categories(queries, index, k=max(ks), db_dir=db_dir, encoder=encoder)
     else:
@@ -301,6 +306,9 @@ def evaluate(
             "rows_with_translation": sum(lang is not None for lang in langs),
             "rows_changed": sum(q != t for q, t in zip(title_q, titles)),
             "rows_without_translation": sum(lang is None for lang in langs),
+            **({"descriptions": desc_source,
+                "rows_with_english_description": sum(d != o for d, o in zip(desc_q, descs))}
+               if text == "title_desc" else {}),
         }
         metrics["by_language"] = breakdown(scores, [language_group(lang) for lang in langs], ks)
     return _write(metrics, preds, out_dir, table, dataset)
@@ -336,6 +344,59 @@ def load_translation_table(out_dir: Path | None = None) -> dict[str, tuple[str, 
         raise FileNotFoundError(f"no translations in {path}: run notebooks/llm_translate.ipynb, or download them "
                                 "(data.hf_data.download_files(['translations']))")
     return {r["title"]: (r["lang"], r.get("en") or r["title"]) for r in rows.values()}
+
+
+# llm_translate_desc.ipynb's DESC_CHARS: its table is keyed on the description cleaned and cut to this.
+DESC_TRANSLATION_CHARS = 500
+
+
+def load_desc_translation_table(out_dir: Path | None = None, tag: str = "desc"
+                                ) -> dict[tuple[str, str], tuple[str, str, str]]:
+    """``{(title, cleaned description): (lang, English title, English description)}`` from the
+    title + description translation job's ``titles_<tag>_en.jsonl`` (the last line per key wins).
+    Each English field is the original when nothing was translated (empty in the file). The
+    description in the key is ``clean_description(description, DESC_TRANSLATION_CHARS)``."""
+    path = Path(out_dir or TRANSLATIONS_DIR) / f"titles_{tag}_en.jsonl"
+    rows: dict[str, dict] = {}
+    if path.exists():
+        with path.open(encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    r = json.loads(line)
+                except json.JSONDecodeError:  # a line cut off mid-write
+                    continue
+                rows[r["key"]] = r
+    if not rows:
+        raise FileNotFoundError(f"no title + description translations in {path}: run notebooks/llm_translate_desc.ipynb, "
+                                f"or download them (data.hf_data.download_files(['translations'], tag={tag!r}))")
+    return {(r["title"], r["description"]): (r["lang"], r.get("en_title") or r["title"],
+                                             r.get("en_description") or r["description"]) for r in rows.values()}
+
+
+def query_texts(titles: Sequence[str], descs: Sequence[str | None], text: str,
+                translations: dict[str, tuple[str, str]] | None,
+                desc_translations: dict[tuple[str, str], tuple[str, str, str]] | None
+                ) -> tuple[list[str | None], list[str], list[str | None], str]:
+    """``(langs, titles, descriptions, descriptions_source)`` to embed / rerank. With
+    ``desc_translations`` and ``text="title_desc"``, a row in that table gets its English title
+    and description; any other row gets its English title from ``translations`` (if any) and
+    its original description. ``descriptions_source`` is "english" when ``desc_translations``
+    was used, else "original"."""
+    use_desc = desc_translations is not None and text == "title_desc"
+    langs, out_t, out_d = [], [], []
+    for t, d in zip(titles, descs, strict=True):
+        hit = desc_translations.get((t, clean_description(d, DESC_TRANSLATION_CHARS))) if use_desc else None
+        if hit is not None:
+            lang, t_q, d_q = hit
+        else:
+            lang, t_q = translations[t] if translations and t in translations else (None, t)
+            d_q = d
+        langs.append(lang)
+        out_t.append(t_q)
+        out_d.append(d_q)
+    return langs, out_t, out_d, "english" if use_desc else "original"
 
 
 def run_table(index_table: str, translated: bool, text: str = "title") -> str:
@@ -461,20 +522,26 @@ def shortlists(
     encoder=None,
     queries: list[str] | None = None,
     run_table: str | None = None,
+    descriptions: str | None = None,
 ) -> tuple[list[list[dict]], str]:
     """Top-``k`` candidates ``{"id", "path", "emb"}`` (emb = cosine similarity) per row of
     ``df``, best first, plus where they came from: ``"saved"`` when an ``eval-retrieval``
     run of the same encoder already covers every row at depth >= k (no model needed),
     else ``"searched"`` (embeds the titles and searches the index again). ``queries``
     replaces the titles that are embedded (English titles) and ``run_table`` the saved run
-    to reuse (``<table>-en``)."""
+    to reuse (``<table>-en``). ``descriptions`` ("english" / "original"): reuse the saved run
+    only if its descriptions were the same (runs from before English descriptions count as
+    "original")."""
     run_table = run_table or index.table
     run = eval_dir / run_table / dataset
     if (run / "predictions.jsonl").exists() and (run / "metrics.json").exists():
-        same_encoder = json.loads((run / "metrics.json").read_text())["encoder"] == index.encoder.name
+        saved_metrics = json.loads((run / "metrics.json").read_text())
+        same_encoder = saved_metrics["encoder"] == index.encoder.name
+        saved_desc = (saved_metrics.get("translated") or {}).get("descriptions", "original")
+        same_text = descriptions is None or saved_desc == descriptions
         saved = {p["row_id"]: p for p in load_predictions(run_table, dataset, eval_dir)}
         ids = df["row_id"].to_list()
-        if same_encoder and all(i in saved and len(saved[i]["pred_ids"]) >= k for i in ids):
+        if same_encoder and same_text and all(i in saved and len(saved[i]["pred_ids"]) >= k for i in ids):
             rows = [saved[i] for i in ids]
             return [
                 [{"id": a, "path": b, "emb": c} for a, b, c in zip(p["pred_ids"][:k], p["pred_paths"][:k], p["pred_scores"][:k])]
@@ -505,6 +572,7 @@ def evaluate_rerank(
     encoder=None,
     reranker=None,
     translations: dict[str, tuple[str, str]] | None = None,
+    desc_translations: dict[tuple[str, str], tuple[str, str, str]] | None = None,
     text: str = "title",
     desc_chars: int = DEFAULT_DESC_CHARS,
     table_suffix: str = "",
@@ -521,7 +589,9 @@ def evaluate_rerank(
 
     ``translations`` (``load_translation_table``) uses English titles throughout: the
     shortlists of the ``--translated`` retrieval run (``<table>-en``), English titles for
-    the reranker, and results under ``<table>-en-rerank-...``.
+    the reranker, and results under ``<table>-en-rerank-...``. ``desc_translations`` as in
+    ``evaluate`` (English descriptions too, for ``text="title_desc"``); a saved retrieval run
+    is only reused as shortlists if it used the same descriptions.
 
     ``text="title_desc"`` gives both the shortlists' retrieval run and the reranker
     ``"Title: ...\nDescription: ..."`` (use a reranker config with
@@ -542,19 +612,17 @@ def evaluate_rerank(
         raise ValueError(f"{unknown.height} gold IDs not in {taxonomy}, e.g. {unknown['gpc_id'][0]}")
 
     titles = df["title"].to_list()
-    if translations is not None:
-        titles_en = [translations[t][1] if t in translations else t for t in titles]
-    else:
-        titles_en = titles
     base_table = run_table(index.table, translations is not None, text)
     descs = df["description"].to_list() if text == "title_desc" else [None] * len(titles)
-    titles_en = [product_text(t, d, text, desc_chars) for t, d in zip(titles_en, descs)]
+    _, title_q, desc_q, desc_source = query_texts(titles, descs, text, translations, desc_translations)
+    titles_en = [product_text(t, d, text, desc_chars) for t, d in zip(title_q, desc_q)]
     # A sampled rerank reads the sampled retrieval run when there is one, else the full run.
     sampled = base_table + table_suffix
     use_run = sampled if table_suffix and (Path(out_dir or EVAL_DIR) / sampled / dataset / "predictions.jsonl").exists() \
         else base_table
     cands, source = shortlists(dataset, index, df, k, db_dir, out_dir or EVAL_DIR, encoder,
-                               queries=titles_en, run_table=use_run)
+                               queries=titles_en, run_table=use_run,
+                               descriptions=desc_source if text == "title_desc" and translations is not None else None)
     reranker = reranker or load_reranker(reranker_cfg)
     flat = reranker.score(
         [t for t, c in zip(titles_en, cands) for _ in c], [x["path"] for c in cands for x in c], show_progress=True
@@ -606,6 +674,7 @@ def evaluate_rerank(
             "model": index.encoder.model,
             "embedding_table": base_table,
             "translated": translations is not None,
+            **({"descriptions": desc_source} if text == "title_desc" and translations is not None else {}),
             **({"text": text_info(text, desc_chars, descs)} if text != "title" else {}),
             "reranker": reranker_cfg.to_dict(),
             "reranker_name": reranker_cfg.name,

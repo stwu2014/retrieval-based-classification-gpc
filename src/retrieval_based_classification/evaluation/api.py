@@ -36,6 +36,7 @@ from .metrics import (
     compare,
     evaluate,
     evaluate_rerank,
+    load_desc_translation_table,
     load_translation_table,
     run_table,
 )
@@ -83,9 +84,12 @@ def _paths(root) -> Paths:
 
 
 def prepare_data(root: str | Path | None = None, hf_data_repo: str | None = HF_DATA_REPO,
-                 splits: tuple[str, ...] = ("test", "train"), translations: bool = True) -> dict:
+                 splits: tuple[str, ...] = ("test", "train"), translations: bool = True,
+                 desc_translations: bool = True) -> dict:
     """Make sure evaluation's inputs are in the project folder: the GPC taxonomy, the labelled
-    Shopify splits (``shopify_<split>_gpc.csv``) and the title translations. Missing files come
+    Shopify splits (``shopify_<split>_gpc.csv``), the title translations and (``desc_translations``)
+    the title + description translations (``titles_desc_en.jsonl``, for ``text="title_desc"``;
+    skipped with a note if the repo doesn't have them). Missing files come
     from ``hf_data_repo`` (configs/hf_data.yaml); labelled splits not in that repo are rebuilt
     from Shopify's public dataset (download + ``label_shopify``). Returns what was done."""
     p = _paths(root)
@@ -108,6 +112,18 @@ def prepare_data(root: str | Path | None = None, hf_data_repo: str | None = HF_D
                     continue
                 raise FileNotFoundError(f"{name}: not in {p.root} and not downloadable from {hf_data_repo} "
                                         f"({type(e).__name__})") from e
+    if desc_translations:
+        desc_path = p.translations / "titles_desc_en.jsonl"
+        if desc_path.exists():
+            done["present"].append("translations[desc]")
+        elif hf_data_repo:
+            from ..data.hf_data import HFDataConfig, download
+
+            try:
+                download(HFDataConfig.from_yaml(), ["translations"], repo_id=hf_data_repo, root=p.root, tag="desc")
+                done["downloaded"].append("translations[desc]")
+            except Exception as e:  # not uploaded yet: only title + description runs need it
+                done.setdefault("missing", []).append(f"translations[desc] ({type(e).__name__})")
     for s in splits:
         if not local[f"shopify_{s}_gpc"].exists():
             from ..data.shopify import download_shopify, label_split, load_gpc_index
@@ -284,6 +300,11 @@ def _translations(translated: bool, p: Paths):
     return load_translation_table(p.translations) if translated else None
 
 
+def _desc_translations(translated: bool, text: str, p: Paths):
+    """English titles + descriptions (``titles_desc_en.jsonl``) for translated title + description runs."""
+    return load_desc_translation_table(p.translations) if translated and text == "title_desc" else None
+
+
 def retrieval(index, dataset: str = "shopify_test", translated: bool = True, text: str = "title",
               desc_chars: int = DEFAULT_DESC_CHARS, limit: int | None = None, seed: int = 0,
               ks=DEFAULT_KS, root: str | Path | None = None, build_index: bool = True) -> RetrievalResult:
@@ -294,8 +315,8 @@ def retrieval(index, dataset: str = "shopify_test", translated: bool = True, tex
     if build_index:
         ensure_index(index, p)
     m = evaluate(dataset, cfg, ks, p.taxonomy, db, p.processed, p.eval_dir, limit, seed, encoder=encoder,
-                 translations=_translations(translated, p), table_suffix=sample_suffix(limit, seed), text=text,
-                 desc_chars=desc_chars)
+                 translations=_translations(translated, p), desc_translations=_desc_translations(translated, text, p),
+                 table_suffix=sample_suffix(limit, seed), text=text, desc_chars=desc_chars)
     _free_gpu()
     return RetrievalResult(m)
 
@@ -313,7 +334,8 @@ def reranking(index, reranker, dataset: str = "shopify_test", translated: bool =
     rcfg = _reranker(reranker, text, device, dtype, batch_size)
     results = evaluate_rerank(dataset, cfg, rcfg, k, list(alphas), p.taxonomy, db, p.processed, p.eval_dir, limit,
                               seed, encoder=encoder, reranker=reranker_model,
-                              translations=_translations(translated, p), text=text, desc_chars=desc_chars,
+                              translations=_translations(translated, p),
+                              desc_translations=_desc_translations(translated, text, p), text=text, desc_chars=desc_chars,
                               table_suffix=sample_suffix(limit, seed))
     _free_gpu()
     return RerankResult(results, dataset, p)

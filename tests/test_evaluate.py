@@ -192,3 +192,75 @@ def test_level1_acc_at_3(by_id):
     m = aggregate([wrong_top_right_third, score_row([10, 11, 10, 3], 3, by_id, ks)], ks)
     assert m["level1_acc@1"] == 0.0 and m["level1_acc@3"] == 0.5
     assert "level1_acc@3" not in aggregate([score_row([3], 3, by_id, [1])], [1])  # search depth 1: not defined
+
+
+def test_query_texts_english_descriptions():
+    from retrieval_based_classification.evaluation.metrics import query_texts
+
+    titles = ["Hundebett", "Katzenfutter", "Dog bed"]
+    descs = ["Ein <b>weiches</b> Bett", "Trockenfutter", ""]
+    tr = {"Hundebett": ("de", "Dog bed (title job)"), "Katzenfutter": ("de", "Cat food")}
+    # keyed on the cleaned description, as the translation job stores it
+    desc_tr = {("Hundebett", "Ein weiches Bett"): ("de", "Dog bed", "A soft bed"),
+               ("Dog bed", ""): ("en", "Dog bed", "")}
+    langs, t, d, src = query_texts(titles, descs, "title_desc", tr, desc_tr)
+    assert src == "english" and langs == ["de", "de", "en"]
+    assert t == ["Dog bed", "Cat food", "Dog bed"]          # row 2 not in desc_tr: title job's title
+    assert d == ["A soft bed", "Trockenfutter", ""]         # ... and its original description
+    # title-only runs and runs without the desc table: unchanged behaviour
+    assert query_texts(titles, [None] * 3, "title", tr, desc_tr)[1:] == (
+        ["Dog bed (title job)", "Cat food", "Dog bed"], [None] * 3, "original")
+    assert query_texts(titles, descs, "title_desc", tr, None)[2:] == (descs, "original")
+
+
+def test_load_desc_translation_table(tmp_path):
+    from retrieval_based_classification.evaluation.metrics import load_desc_translation_table
+
+    rows = [{"key": "a", "title": "Hundebett", "description": "Ein Bett", "lang": "de", "en_title": "Dog bed",
+             "en_description": "A bed"},
+            {"key": "b", "title": "Dog bed", "description": "Soft", "lang": "en", "en_title": "", "en_description": ""},
+            {"key": "a", "title": "Hundebett", "description": "Ein Bett", "lang": "de", "en_title": "Dog bed v2",
+             "en_description": "A bed v2"}]
+    (tmp_path / "titles_desc_en.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows) + '{"cut off', "utf-8")
+    t = load_desc_translation_table(tmp_path)
+    assert t == {("Hundebett", "Ein Bett"): ("de", "Dog bed v2", "A bed v2"),   # last line per key wins
+                 ("Dog bed", "Soft"): ("en", "Dog bed", "Soft")}               # empty = the original
+    with pytest.raises(FileNotFoundError, match="llm_translate_desc"):
+        load_desc_translation_table(tmp_path / "missing")
+
+
+def test_evaluate_title_desc_uses_english_descriptions(tmp_path, taxonomy):
+    from retrieval_based_classification.evaluation.metrics import shortlists
+
+    cfg = EncoderConfig(model="org/fake-model", pooling="last", query_prefix="Instruct: x\nQuery:")
+    index = IndexConfig(encoder=cfg, table="fake-model-16D-default")
+    db = tmp_path / "db"
+    build_taxonomy_index(index, taxonomy, db, encoder=FakeEncoder(cfg))
+    processed = tmp_path / "processed"
+    processed.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame({"product_title": ["Hundebett", "Katzenfutter"], "product_description": ["Ein Bett", "Futter"],
+                  "gpc_id": [3, 1]}).write_csv(processed / "shopify_test_gpc.csv")
+    out = tmp_path / "eval"
+    tr = {"Hundebett": ("de", "Dog bed (title job)"), "Katzenfutter": ("de", "Cat food")}
+    desc_tr = {("Hundebett", "Ein Bett"): ("de", "Dog bed", "A bed")}
+    run = lambda d: evaluate("shopify_test", index, [5], taxonomy, db, processed, out, encoder=FakeEncoder(cfg),  # noqa: E731
+                             translations=tr, desc_translations=d, text="title_desc")
+    old = run(None)
+    assert old["translated"]["descriptions"] == "original"
+    m = run(desc_tr)
+    assert m["table"] == old["table"] == "fake-model-16D-default-en-desc"
+    assert m["translated"]["descriptions"] == "english" and m["translated"]["rows_with_english_description"] == 1
+    preds = [json.loads(line) for line in (out / m["table"] / "shopify_test" / "predictions.jsonl").read_text().splitlines()]
+    assert preds[0]["query"] == "Title: Dog bed\nDescription: A bed"
+    assert preds[1]["query"] == "Title: Cat food\nDescription: Futter"   # not in desc_tr: original description
+
+    # Reranking reuses a saved run as shortlists only if it used the same descriptions.
+    df = load_eval_set("shopify_test", processed)
+    kw = dict(db_dir=db, eval_dir=out, encoder=FakeEncoder(cfg), run_table=m["table"])
+    assert shortlists("shopify_test", index, df, 3, descriptions="english", **kw)[1] == "saved"
+    assert shortlists("shopify_test", index, df, 3, descriptions="original", **kw)[1] == "searched"
+    metrics_path = out / m["table"] / "shopify_test" / "metrics.json"   # a run from before this change
+    saved = json.loads(metrics_path.read_text())
+    saved["translated"].pop("descriptions")
+    metrics_path.write_text(json.dumps(saved))
+    assert shortlists("shopify_test", index, df, 3, descriptions="english", **kw)[1] == "searched"

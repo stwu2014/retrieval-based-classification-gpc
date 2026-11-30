@@ -30,10 +30,15 @@ Rows whose title is brand-only (``lang == "xx"``) are dropped by default, as are
 that also occur in Shopify test. A seeded share of titles goes to a validation file
 (split by English title, so duplicates stay on one side).
 
+Built from ``train_negatives_desc_en.jsonl`` instead, each group also carries the row's
+``description`` and ``description_en`` (for a title + description reranker; the miners still
+embed the English title only).
+
 Output (``data/processed/rerank/``): ``train_groups.jsonl``, ``val_groups.jsonl`` and
 ``summary.json``. Each group::
 
-    {"row_id", "title", "title_en", "lang", "levels_dropped", "gold_id", "gold_path",
+    {"row_id", "title", "title_en", "lang", "levels_dropped", ["description", "description_en",]
+     "gold_id", "gold_path",
      "gold_rank": {"<miner table>": rank or null},
      "negatives": [{"id", "path", "source", "rank": {"<miner table>": rank}}, ...]}
 """
@@ -204,6 +209,8 @@ def build_group(row: dict, mined: dict[str, list[int]], tax: Tax, spec: GroupSpe
         "title_en": row.get("title_en") or row["title"],
         "lang": row.get("lang"),
         "levels_dropped": row.get("levels_dropped"),
+        # carried over when the contrastive dataset has them (*_negatives_desc_en.jsonl), for text="title_desc"
+        **{f: row[f] for f in ("description", "description_en") if f in row},
         "gold_id": gold,
         "gold_path": tax.path(gold),
         "gold_rank": ranks(gold),
