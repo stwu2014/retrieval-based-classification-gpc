@@ -37,10 +37,6 @@ data/raw/shopify_*.csv
 __marimo__/
 .ipynb_checkpoints/
 
-# --- Retired code (kept locally for reference, not tracked) ---
-src/trash/
-notebooks/trash/
-
 # --- LaTeX build output ---
 reports/build/
 *.aux
